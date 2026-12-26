@@ -19,10 +19,16 @@ typedef struct
 {
 	GF_FilterPid *ipid, *opid;
 	Bool is_playing;
+	Bool part;
 } GF_WEBPDecCtx;
+
+/* A picture without a file: a tile of a map, sent by the filter that puts them
+ * together. */
+#define CODECID_WEBP GF_4CC('W', 'E', 'B', 'P')
 
 static GF_Err webpdec_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_remove)
 {
+	const GF_PropertyValue *p;
 	GF_WEBPDecCtx *ctx = (GF_WEBPDecCtx *)gf_filter_get_udta(filter);
 
 	if (is_remove)
@@ -45,6 +51,11 @@ static GF_Err webpdec_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool i
 	{
 		ctx->opid = gf_filter_pid_new(filter);
 	}
+
+	p = gf_filter_pid_get_property(pid, GF_PROP_PID_CODECID);
+	ctx->part = p && p->value.uint == CODECID_WEBP;
+	if (ctx->part)
+		gf_filter_pid_copy_properties(ctx->opid, pid);
 
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_STREAM_TYPE, &PROP_UINT(GF_STREAM_VISUAL));
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_CODECID, &PROP_UINT(GF_CODECID_RAW));
@@ -79,7 +90,7 @@ static GF_Err webpdec_process(GF_Filter *filter)
 	int width = 0, height = 0;
 	uint8_t *pixels;
 	WebPBitstreamFeatures features;
-	Bool has_alpha;
+	Bool has_alpha, part;
 	GF_WEBPDecCtx *ctx = (GF_WEBPDecCtx *)gf_filter_get_udta(filter);
 
 	pck = gf_filter_pid_get_packet(ctx->ipid);
@@ -113,10 +124,10 @@ static GF_Err webpdec_process(GF_Filter *filter)
 		pixels = WebPDecodeRGBA(data, size, &width, &height);
 	else
 		pixels = WebPDecodeRGB(data, size, &width, &height);
-	gf_filter_pid_drop_packet(ctx->ipid);
 
 	if (!pixels)
 	{
+		gf_filter_pid_drop_packet(ctx->ipid);
 		GF_LOG(GF_LOG_ERROR, GF_LOG_CODEC, ("[WEBPDec] Failed to decode WebP image\n"));
 		return GF_NON_COMPLIANT_BITSTREAM;
 	}
@@ -132,14 +143,22 @@ static GF_Err webpdec_process(GF_Filter *filter)
 	if (!dst_pck)
 	{
 		WebPFree(pixels);
+		gf_filter_pid_drop_packet(ctx->ipid);
 		return GF_OUT_OF_MEM;
 	}
 	memcpy(output, pixels, out_size);
 	WebPFree(pixels);
 
-	gf_filter_pck_set_cts(dst_pck, 0);
+	part = ctx->part;
+	if (part)
+		gf_filter_pck_merge_properties(pck, dst_pck);
+	else
+		gf_filter_pck_set_cts(dst_pck, 0);
 	gf_filter_pck_set_sap(dst_pck, GF_FILTER_SAP_1);
 	gf_filter_pck_send(dst_pck);
+	gf_filter_pid_drop_packet(ctx->ipid);
+	if (part)
+		return GF_OK;
 
 	gf_filter_pid_set_eos(ctx->opid);
 	return GF_EOS;
@@ -154,6 +173,12 @@ static const GF_FilterCapability WEBPDecCaps[] =
 		CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_FILE),
 		CAP_STRING(GF_CAPS_INPUT, GF_PROP_PID_FILE_EXT, "webp"),
 		CAP_STRING(GF_CAPS_INPUT, GF_PROP_PID_MIME, "image/webp"),
+		CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_VISUAL),
+		CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_CODECID, GF_CODECID_RAW),
+		{0},
+		CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_VISUAL),
+		CAP_BOOL(GF_CAPS_INPUT_EXCLUDED, GF_PROP_PID_UNFRAMED, GF_TRUE),
+		CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, CODECID_WEBP),
 		CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_VISUAL),
 		CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_CODECID, GF_CODECID_RAW),
 };

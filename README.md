@@ -1,6 +1,12 @@
 # libwebp
 This filter decodes WebP images (lossy, lossless and alpha) using libwebp.
 
+## Pieces of a larger picture
+
+A filter that opens a container of pictures (`geomap`) may send them here one by
+one, and says so with the property `RDUC` of its output: how many times the sides may be
+halved. The codec is then `WEBP`, and the side is never halved.
+
 ## Requirements
 
 [CMake](https://cmake.org/) is used as a build system. To install it, follow
